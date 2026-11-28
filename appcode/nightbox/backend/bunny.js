@@ -23,6 +23,8 @@ const DIRECTADMIN_FTP_ROOT = String(process.env.DIRECTADMIN_FTP_ROOT || '/').rep
 const DIRECTADMIN_PUBLIC_URL = String(process.env.DIRECTADMIN_PUBLIC_URL || '').replace(/\/+$/, '');
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2000;
+const HLS_VERIFY_RETRIES = 8;
+const DIRECTADMIN_HLS_RETRIES = 4;
 const MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
 const TOKEN_AUTH_KEY = String(process.env.BUNNY_TOKEN_AUTH_KEY || '').trim();
 const TOKEN_TTL_SECONDS = Math.max(60, Number(process.env.BUNNY_TOKEN_TTL_SECONDS || 600));
@@ -95,7 +97,15 @@ async function withRetry(fn, retries = MAX_RETRIES, label = 'API call') {
     try {
       return await fn();
     } catch (error) {
-      const transient = ['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED'].includes(error.code) || error.response?.status >= 500;
+      const code = String(error.code || '').toUpperCase();
+      const message = String(error.message || '').toLowerCase();
+      const responseStatus = Number(error.response?.status || 0);
+      const hlsPropagationDelay = /^HLS (manifest|segment)/.test(label)
+        && [404, 502, 503, 504].includes(responseStatus);
+      const transient = ['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'EPIPE', '421', '425', '426', '450', '451', '452'].includes(code)
+        || responseStatus >= 500
+        || hlsPropagationDelay
+        || /connection|socket|timed out|temporarily unavailable|too many connections/.test(message);
       if (attempt < retries && transient) await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS * (2 ** (attempt - 1))));
       else { console.error(`[Bunny CDN] ${label} failed:`, error.response?.data || error.message); throw error; }
     }
@@ -309,15 +319,18 @@ async function uploadHlsDirectory(videoId, directory, onProgress) {
     const files = fs.readdirSync(directory).filter((fileName) => /\.(m3u8|ts)$/i.test(fileName));
     const total = files.length || 1;
     let completed = 0;
-    await withDirectAdminFtp(async (client) => {
+    // FTP connections can reset during large HLS trees. Reconnect and resume
+    // the complete tree instead of leaving a partial archive permanently
+    // failed; uploads are idempotent because every path is deterministic.
+    await withRetry(() => withDirectAdminFtp(async (client) => {
       await client.ensureDir(directAdminPath(`hls/${videoId}`));
       for (const fileName of files) {
         const filePath = path.join(directory, fileName);
         await client.uploadFrom(filePath, directAdminPath(`hls/${videoId}/${fileName}`));
         completed += 1;
-        onProgress?.(completed / total);
+        onProgress?.(Math.min(completed, total) / total);
       }
-    });
+    }), DIRECTADMIN_HLS_RETRIES, `DirectAdmin HLS upload:${videoId}`);
     return;
   }
   const files = fs.readdirSync(directory).filter((fileName) => /\.(m3u8|ts)$/i.test(fileName));
@@ -347,7 +360,7 @@ async function verifyHls(videoId) {
       throw error;
     }
     return response;
-  }, MAX_RETRIES, 'HLS manifest verification');
+  }, HLS_VERIFY_RETRIES, 'HLS manifest verification');
   const segment = String(manifest.data).split(/\r?\n/).map((line) => line.trim()).find((line) => line && !line.startsWith('#') && /\.(ts|m4s)(\?|$)/i.test(line));
   if (!segment) throw new Error('CDN HLS manifest contains no media segment');
   const segmentUrl = TOKEN_AUTH_KEY
@@ -369,7 +382,7 @@ async function verifyHls(videoId) {
       throw error;
     }
     return response;
-  }, MAX_RETRIES, 'HLS segment verification');
+  }, HLS_VERIFY_RETRIES, 'HLS segment verification');
   return { manifestUrl, segmentUrl };
 }
 

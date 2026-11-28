@@ -598,6 +598,17 @@ app.post('/internal/workers/jobs/:id/fail', requireWorker, (req, res) => {
   if (!job || job.claimed_by !== workerId || job.status !== 'processing') return res.status(409).json({ error: 'Job is not owned by this worker' });
   const message = String(req.body?.error || 'Worker processing failed').slice(0, 2000);
   const now = store.now();
+  // Storage/CDN handoff errors are transient. The source MP4 is already
+  // playable through the authorized range fallback, so never turn a healthy
+  // upload into a dead link just because Bunny/FTP briefly returned 404/502.
+  // Keep the job queued for a later retry while the watch page continues
+  // serving MP4 until HLS is verified.
+  const transientHlsFailure = /HLS handoff|DirectAdmin|CDN HLS|manifest verification|segment verification|ECONNRESET|ETIMEDOUT|502|503|504/i.test(message);
+  if (transientHlsFailure && Number(job.attempts || 0) >= WORKER_MAX_JOB_ATTEMPTS) {
+    store.db.prepare("UPDATE video_jobs SET status='retry',last_error=?,next_attempt_at=datetime('now','+5 minutes'),locked_at=NULL,claimed_by=NULL,updated_at=? WHERE video_id=?").run(message, now, videoId);
+    store.db.prepare("UPDATE videos SET processing_status='queued',processing_stage='queued',processing_error=?,playback_status='processing',hls_url=NULL WHERE id=?").run(message, videoId);
+    return res.json({ ok: true, retrying: true, transient: true });
+  }
   if (Number(job.attempts || 0) < WORKER_MAX_JOB_ATTEMPTS) {
     store.db.prepare("UPDATE video_jobs SET status='retry',last_error=?,next_attempt_at=datetime('now','+30 seconds'),locked_at=NULL,claimed_by=NULL,updated_at=? WHERE video_id=?").run(message, now, videoId);
     store.db.prepare("UPDATE videos SET processing_status='queued',processing_stage='queued',processing_error=? WHERE id=?").run(message, videoId);
