@@ -350,10 +350,10 @@ async function uploadHlsDirectory(videoId, directory, onProgress) {
 
 async function verifyHls(videoId) {
   const unsignedManifestUrl = getHlsUrl(videoId);
-  const manifestUrl = TOKEN_AUTH_KEY ? getSignedHlsUrl(videoId) : unsignedManifestUrl;
+  const manifestUrl = verificationUrl(TOKEN_AUTH_KEY ? getSignedHlsUrl(videoId) : unsignedManifestUrl);
   if (!manifestUrl) throw new Error('Bunny CDN host is not configured');
   const manifest = await withRetry(async () => {
-    const response = await axios.get(manifestUrl, { timeout: 15000, responseType: 'text', validateStatus: () => true });
+    const response = await axios.get(manifestUrl, { timeout: 15000, responseType: 'text', headers: { 'Cache-Control': 'no-cache' }, validateStatus: () => true });
     if (response.status < 200 || response.status >= 300 || !String(response.data || '').includes('#EXTM3U')) {
       const error = new Error(`CDN HLS manifest verification failed (${response.status})`);
       error.response = { status: response.status };
@@ -363,9 +363,10 @@ async function verifyHls(videoId) {
   }, HLS_VERIFY_RETRIES, 'HLS manifest verification');
   const segment = String(manifest.data).split(/\r?\n/).map((line) => line.trim()).find((line) => line && !line.startsWith('#') && /\.(ts|m4s)(\?|$)/i.test(line));
   if (!segment) throw new Error('CDN HLS manifest contains no media segment');
+  const rawSegmentUrl = verificationUrl(new URL(segment, unsignedManifestUrl).toString());
   const segmentUrl = TOKEN_AUTH_KEY
-    ? getSignedCdnUrl(new URL(segment, unsignedManifestUrl).toString(), Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS)
-    : new URL(segment, unsignedManifestUrl).toString();
+    ? getSignedCdnUrl(rawSegmentUrl, Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS)
+    : rawSegmentUrl;
   await withRetry(async () => {
     // Verify the real media path, not only HEAD support. A small ranged GET
     // catches CDN token/origin failures while avoiding a full segment download.
@@ -415,6 +416,14 @@ function appendSignedQuery(url, signed) {
   target.searchParams.set('token', signed.token);
   for (const [key, value] of signed.params) target.searchParams.set(key, String(value));
   target.searchParams.set('expires', String(signed.expiresAt));
+  return target.toString();
+}
+
+function verificationUrl(url) {
+  const target = new URL(url);
+  // Prevent a short-lived CDN 404, cached while DirectAdmin publishes the
+  // HLS tree, from becoming the durable processing result.
+  target.searchParams.set('_nb_verify', `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`);
   return target.toString();
 }
 
