@@ -216,7 +216,7 @@
       return `nightbox://${targetPath.replace(/^\//, '')}`;
     }
 
-    function attachBrowserSource(url, progressive) {
+    function attachBrowserSource(url, progressive, fallbackUrl = null) {
       if (!url) throw new Error('Playback URL unavailable');
       if (window.nightboxHls) {
         window.nightboxHls.destroy();
@@ -229,7 +229,20 @@
         hls.loadSource(url);
         hls.attachMedia(browserPlayer);
         hls.on(window.Hls.Events.ERROR, (_event, data) => {
-          if (data?.fatal) document.getElementById('status').innerText = 'Video stream failed. Please retry.';
+          if (!data?.fatal) return;
+          // HLS can fail transiently while a CDN edge is converging. The
+          // playback-token response also contains an authorized range-based
+          // MP4 URL, so continue playback instead of leaving the watch page
+          // stuck on an error state.
+          if (fallbackUrl && !window.nightboxProgressiveFallbackUsed) {
+            window.nightboxProgressiveFallbackUsed = true;
+            hls.destroy();
+            window.nightboxHls = null;
+            attachBrowserSource(fallbackUrl, true);
+            document.getElementById('status').innerText = 'Using fast MP4 playback while the stream recovers.';
+          } else {
+            document.getElementById('status').innerText = 'Video stream failed. Please retry.';
+          }
         });
         window.nightboxHls = hls;
       } else {
@@ -257,7 +270,12 @@
         viewToken = playback.viewToken;
         minimumWatchSeconds = Number(playback.minWatchSeconds) || 5;
         const progressive = playback.mediaType === 'progressive' || !playback.manifestUrl;
-        attachBrowserSource(progressive ? playback.mediaUrl : playback.manifestUrl, progressive);
+        window.nightboxProgressiveFallbackUsed = false;
+        attachBrowserSource(
+          progressive ? playback.mediaUrl : playback.manifestUrl,
+          progressive,
+          progressive ? null : playback.mediaUrl,
+        );
         document.getElementById('status').innerText = progressive
           ? 'Video is playing while fast streaming prepares in the background.'
           : 'Watch here or open the NightBox app.';
