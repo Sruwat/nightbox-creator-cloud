@@ -1434,7 +1434,9 @@ app.post('/api/videos/:id/playback-token', async (req, res) => {
     // This keeps MP4 fallback working even when Bunny URL-token settings are
     // being changed, and prevents the client from downloading the full file.
     const mediaUrl = `${PUBLIC_API_URL}/api/playback-media/${encodeURIComponent(video.id)}?token=${encodeURIComponent(token)}`;
-    return res.status(202).json({
+    // Return 200 with the authorized MP4 fallback as well as processing=true.
+    // Older app builds only inspect successful (200) prefetch responses.
+    return res.json({
       mediaUrl,
       mediaType: 'progressive',
       processing: true,
@@ -1456,7 +1458,7 @@ app.post('/api/videos/:id/playback-token', async (req, res) => {
       return res.status(403).json({ error: 'Video is awaiting admin approval', code: 'VIDEO_AWAITING_APPROVAL', state: publicVideoState(video) });
     }
     const mediaUrl = `${PUBLIC_API_URL}/api/playback-media/${encodeURIComponent(video.id)}?token=${encodeURIComponent(token)}`;
-    return res.status(202).json({
+    return res.json({
       mediaUrl,
       mediaType: 'progressive',
       processing: true,
@@ -1485,7 +1487,7 @@ app.post('/api/videos/:id/playback-token', async (req, res) => {
       // A completed job is explicitly requeued so the repair is durable.
       store.db.prepare("UPDATE videos SET playback_error=? WHERE id=? AND status <> 'deleted'").run(message, video.id);
       store.db.prepare("INSERT OR REPLACE INTO video_jobs (video_id,job_type,status,attempts,last_error,next_attempt_at,locked_at,updated_at) VALUES (?, 'hls', 'queued', 0, ?, NULL, NULL, ?)").run(video.id, message, store.now());
-      return res.status(202).json({
+      return res.json({
         mediaUrl: `${PUBLIC_API_URL}/api/playback-media/${encodeURIComponent(video.id)}?token=${encodeURIComponent(token)}`,
         mediaType: 'progressive',
         processing: true,
