@@ -350,7 +350,9 @@ async function uploadHlsDirectory(videoId, directory, onProgress) {
 
 async function verifyHls(videoId) {
   const unsignedManifestUrl = getHlsUrl(videoId);
-  const manifestUrl = verificationUrl(TOKEN_AUTH_KEY ? getSignedHlsUrl(videoId) : unsignedManifestUrl);
+  const manifestUrl = TOKEN_AUTH_KEY
+    ? getSignedHlsUrl(videoId)
+    : verificationUrl(unsignedManifestUrl);
   if (!manifestUrl) throw new Error('Bunny CDN host is not configured');
   const manifest = await withRetry(async () => {
     const response = await axios.get(manifestUrl, { timeout: 15000, responseType: 'text', headers: { 'Cache-Control': 'no-cache' }, validateStatus: () => true });
@@ -363,7 +365,9 @@ async function verifyHls(videoId) {
   }, HLS_VERIFY_RETRIES, 'HLS manifest verification');
   const segment = String(manifest.data).split(/\r?\n/).map((line) => line.trim()).find((line) => line && !line.startsWith('#') && /\.(ts|m4s)(\?|$)/i.test(line));
   if (!segment) throw new Error('CDN HLS manifest contains no media segment');
-  const rawSegmentUrl = verificationUrl(new URL(segment, unsignedManifestUrl).toString());
+  const rawSegmentUrl = TOKEN_AUTH_KEY
+    ? new URL(segment, unsignedManifestUrl).toString()
+    : verificationUrl(new URL(segment, unsignedManifestUrl).toString());
   const segmentUrl = TOKEN_AUTH_KEY
     ? getSignedCdnUrl(rawSegmentUrl, Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS)
     : rawSegmentUrl;
