@@ -101,7 +101,7 @@ async function withRetry(fn, retries = MAX_RETRIES, label = 'API call') {
       const message = String(error.message || '').toLowerCase();
       const responseStatus = Number(error.response?.status || 0);
       const hlsPropagationDelay = /^HLS (manifest|segment)/.test(label)
-        && [404, 502, 503, 504].includes(responseStatus);
+        && [404, 412, 502, 503, 504].includes(responseStatus);
       const transient = ['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'EPIPE', '421', '425', '426', '450', '451', '452'].includes(code)
         || responseStatus >= 500
         || hlsPropagationDelay
@@ -374,14 +374,33 @@ async function verifyHls(videoId) {
   await withRetry(async () => {
     // Verify the real media path, not only HEAD support. A small ranged GET
     // catches CDN token/origin failures while avoiding a full segment download.
+    // Bunny can reject a Range request for a freshly-published TS object
+    // with 412 even though normal playback works. Read only the first stream
+    // chunk instead of making verification depend on Range semantics.
     const response = await axios.get(segmentUrl, {
       timeout: 10000,
-      headers: { Range: 'bytes=0-1023' },
-      responseType: 'arraybuffer',
-      maxContentLength: 64 * 1024,
+      responseType: 'stream',
       validateStatus: () => true,
     });
-    if (response.status < 200 || response.status >= 400 || !response.data?.byteLength) {
+    let firstChunkBytes = 0;
+    if (response.status >= 200 && response.status < 400) {
+      firstChunkBytes = await new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = (error, value) => {
+          if (settled) return;
+          settled = true;
+          if (error) reject(error); else resolve(value);
+        };
+        response.data.once('data', (chunk) => {
+          response.data.on('error', () => {});
+          response.data.destroy();
+          finish(null, chunk?.length || 0);
+        });
+        response.data.once('end', () => finish(null, 0));
+        response.data.once('error', (error) => finish(error));
+      });
+    }
+    if (response.status < 200 || response.status >= 400 || !firstChunkBytes) {
       const error = new Error(`CDN HLS segment verification failed (${response.status})`);
       error.response = { status: response.status };
       throw error;
