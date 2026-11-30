@@ -1773,6 +1773,25 @@ function ensureHlsForLegacyVideo(videoId, playback) {
 // Compatibility mode for older Android builds that only call view/start and
 // never send the later qualify callback. The backend remains the source of
 // truth for limits, filtering, earnings, and referral ledger writes.
+// Apply the configured percentage as a deterministic quota instead of a
+// random hash filter. A hash makes a 60% rule look wrong for small samples
+// (for example, all of the first few views can be accepted), while this
+// keeps the ratio exact over every 100 qualified sessions. Rejected sessions
+// still retain their qualification timestamp for auditing, but do not count
+// toward the IP cap or creator earnings.
+function eligibleViewForRules(session, rules) {
+  const eligiblePercent = Math.max(0, Math.min(100, Number(rules?.eligible_percent ?? 100)));
+  if (eligiblePercent >= 100) return true;
+  if (eligiblePercent <= 0) return false;
+  const qualifiedBefore = store.db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM view_sessions
+    WHERE link_id = ? AND qualified_at IS NOT NULL AND id <> ?
+  `).get(session.link_id, session.id);
+  const ordinal = Number(qualifiedBefore?.count || 0);
+  return (ordinal % 100) < eligiblePercent;
+}
+
 function recordViewAtStart(session) {
   const rules = store.db.prepare('SELECT * FROM view_rules WHERE id = 1').get();
   const ipRule = store.db.prepare('SELECT max_views_per_ip_24h AS maxViews FROM view_rules WHERE id=1').get();
@@ -1789,8 +1808,7 @@ function recordViewAtStart(session) {
   `).get(session.link_id, session.ip_hash);
   if (recent.count >= ipRule.maxViews) return { counted: false, duplicate: true };
 
-  const bucket = parseInt(store.hash(session.id).slice(0, 8), 16) % 100;
-  if (bucket >= rules.eligible_percent) return { counted: false, filtered: true };
+  if (!eligibleViewForRules(session, rules)) return { counted: false, filtered: true };
 
   const rate = store.db.prepare('SELECT cpm_cents FROM cpm_rates WHERE country = ?').get(session.country)
     || store.db.prepare("SELECT cpm_cents FROM cpm_rates WHERE country = 'ZZ'").get();
@@ -1877,8 +1895,7 @@ app.post('/api/views/:id/qualify', (req, res) => {
     store.db.prepare('UPDATE view_sessions SET qualified_at = ?, counted = 0 WHERE id = ?').run(store.now(), session.id);
     return res.json({ counted: false, duplicate: true });
   }
-  const bucket = parseInt(store.hash(session.id).slice(0, 8), 16) % 100;
-  if (bucket >= rules.eligible_percent) {
+  if (!eligibleViewForRules(session, rules)) {
     store.db.prepare('UPDATE view_sessions SET qualified_at = ?, counted = 0 WHERE id = ?').run(store.now(), session.id);
     return res.json({ counted: false, filtered: true });
   }
@@ -2433,6 +2450,10 @@ app.put('/api/admin/views/:id', requireAdmin, (req, res) => {
   const elapsed = (Date.now() - Date.parse(session.started_at)) / 1000;
   if (counted && elapsed < rules.minimumWatchSeconds) return res.status(400).json({ error: `View must reach ${rules.minimumWatchSeconds} seconds before approval` });
   if (counted) {
+    const eligibilityRules = store.db.prepare('SELECT eligible_percent FROM view_rules WHERE id=1').get();
+    if (!eligibleViewForRules(session, eligibilityRules)) {
+      return res.status(409).json({ error: 'This view falls outside the configured eligible-view percentage' });
+    }
     const cap = store.db.prepare('SELECT max_views_per_ip_24h AS maxViews FROM view_rules WHERE id=1').get().maxViews;
     const recent = store.db.prepare("SELECT COUNT(*) AS count FROM view_sessions WHERE link_id=? AND ip_hash=? AND id<>? AND started_at>=datetime('now','-24 hours') AND counted=1").get(session.link_id, session.ip_hash, session.id);
     if (recent.count >= cap) return res.status(409).json({ error: 'This IP has reached the eligible-view limit for this link in the last 24 hours' });
