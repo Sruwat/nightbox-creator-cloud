@@ -21,6 +21,7 @@ const DIRECTADMIN_FTP_USERNAME = String(process.env.DIRECTADMIN_FTP_USERNAME || 
 const DIRECTADMIN_FTP_PASSWORD = String(process.env.DIRECTADMIN_FTP_PASSWORD || '');
 const DIRECTADMIN_FTP_ROOT = String(process.env.DIRECTADMIN_FTP_ROOT || '/').replace(/^\/+|\/+$/g, '');
 const DIRECTADMIN_PUBLIC_URL = String(process.env.DIRECTADMIN_PUBLIC_URL || '').replace(/\/+$/, '');
+const PUBLIC_API_URL = String(process.env.PUBLIC_API_URL || 'https://api.nightbox.in').replace(/\/+$/, '');
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2000;
 const HLS_VERIFY_RETRIES = 8;
@@ -486,6 +487,7 @@ function getSignedDirectPlayUrl(videoId, expiresAt = Math.floor(Date.now() / 100
 }
 function getHlsUrl(videoId) {
   if (!CDN_HOST) return null;
+  if (STORAGE_DRIVER === 'local') return `${PUBLIC_API_URL}/nightbox/hls/${encodeURIComponent(videoId)}/master.m3u8`;
   return `https://${CDN_HOST}/${STORAGE_PREFIX}/hls/${videoId}/master.m3u8`;
 }
 function getEmbedUrl(videoId) { return getDirectPlayUrl(videoId); }
