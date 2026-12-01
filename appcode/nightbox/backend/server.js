@@ -1534,6 +1534,16 @@ app.get('/api/playback-media/:id', async (req, res) => {
   if (!decoded || decoded.videoId !== req.params.id) return res.status(401).send('Invalid or expired playback token');
   const video = videoLifecycle(req.params.id);
   if (!video || video.status === 'deleted' || video.approval_status === 'rejected' || video.copyright_status === 'rejected') return res.status(403).send('Playback is not available');
+  // Local-storage deployments must serve the original MP4 locally while an
+  // HLS repair is queued. The old path tried Bunny first, which returns 404
+  // for local-only records and made the fallback unusable.
+  const localSource = bunny.isLocalStorage() ? bunny.getLocalPath(req.params.id) : null;
+  if (localSource && fs.existsSync(localSource)) {
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.sendFile(localSource, { acceptRanges: true, cacheControl: false });
+  }
   try {
     const sourceUrl = bunny.hasSourceTokenAuth()
       ? bunny.getSignedDirectPlayUrl(req.params.id, decoded.exp)
