@@ -1390,7 +1390,23 @@ app.post('/api/creator/video-notifications/:id/ack', (req, res) => {
 app.post('/api/videos/:id/playback-token', async (req, res) => {
   let video = videoLifecycle(req.params.id);
   if (!video || video.status === 'deleted') return res.status(404).json({ error: 'Video not found' });
-  if (video.processing_status === 'failed') return res.status(409).json({ error: video.processingError || video.playbackError || 'Video processing failed', code: 'VIDEO_PROCESSING_FAILED', state: 'failed' });
+  // A failed HLS job must not block playback when the original MP4 still
+  // exists. Repair/requeue the HLS job and let the existing MP4 fallback play
+  // immediately. Previously this 409 short-circuit was reached before the
+  // fallback response, which caused older apps to show "Repairing" and then X.
+  if (video.processing_status === 'failed') {
+    const repairedPlayback = ensureHlsForLegacyVideo(video.id, store.getVideoPlayback(video.id));
+    video = videoLifecycle(video.id);
+    const localSource = bunny.isLocalStorage() ? bunny.getLocalPath(video.id) : null;
+    const sourceAvailable = Boolean((localSource && fs.existsSync(localSource)) || bunny.isDirectAdminStorage());
+    if (video.processing_status === 'failed' && !sourceAvailable) {
+      return res.status(409).json({ error: video.processingError || video.playbackError || 'Video processing failed', code: 'VIDEO_PROCESSING_FAILED', state: 'failed' });
+    }
+    if (sourceAvailable && video.processing_status === 'failed') {
+      store.db.prepare("UPDATE videos SET processing_status='queued',processing_stage='queued',processing_error=NULL,playback_status=CASE WHEN playback_status='failed' THEN 'processing' ELSE playback_status END WHERE id=?").run(video.id);
+      video = videoLifecycle(video.id);
+    }
+  }
   if (video.approval_status === 'rejected' || video.copyright_status === 'rejected') return res.status(403).json({ error: video.rejection_reason || 'Video was rejected', code: 'VIDEO_REJECTED', state: 'rejected' });
   // Auto-publish mode must also finalize the legacy copyright/visibility gates.
   // Without this refresh, old completed videos remain hidden forever even
