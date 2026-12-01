@@ -470,10 +470,14 @@ class VideoPlayerActivity : AppCompatActivity() {
                     val responseProgressive = responseBody.optString("mediaUrl").takeIf { it.isNotBlank() }
                     val responseManifest = responseBody.optString("manifestUrl").takeIf { it.isNotBlank() }
 
-                    // Some deployments/proxies return 202 while already
-                    // providing the authorized MP4 fallback. Start it now;
-                    // HLS conversion continues on the backend.
-                    if (respCode == 202 && responseProgressive != null) {
+                    // A processing/repair response can be 200 or 202,
+                    // depending on the proxy and deployment. The presence of
+                    // an authorized mediaUrl is the important signal: start
+                    // MP4 immediately and let HLS continue in the background.
+                    // Never make the user wait for a status code or stage text.
+                    val hasProcessingFallback = responseProgressive != null &&
+                        (respCode == 202 || responseBody.optBoolean("processing") || responseBody.optString("fallbackReason").isNotBlank() || responseBody.optString("mediaType") == "progressive")
+                    if (hasProcessingFallback) {
                         withContext(Dispatchers.Main) {
                             remoteHlsUrl = responseManifest
                             remoteProgressiveUrl = responseProgressive
