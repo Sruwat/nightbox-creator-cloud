@@ -24,10 +24,12 @@ const DIRECTADMIN_PUBLIC_URL = String(process.env.DIRECTADMIN_PUBLIC_URL || '').
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2000;
 const HLS_VERIFY_RETRIES = 8;
+const HLS_VERIFY_CACHE_MS = 60_000;
 const DIRECTADMIN_HLS_RETRIES = 4;
 const MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
 const TOKEN_AUTH_KEY = String(process.env.BUNNY_TOKEN_AUTH_KEY || '').trim();
 const TOKEN_TTL_SECONDS = Math.max(60, Number(process.env.BUNNY_TOKEN_TTL_SECONDS || 600));
+const hlsVerificationCache = new Map();
 
 const bunnyApi = axios.create({
   baseURL: 'https://storage.bunnycdn.com',
@@ -349,6 +351,10 @@ async function uploadHlsDirectory(videoId, directory, onProgress) {
 }
 
 async function verifyHls(videoId) {
+  const cachedAt = hlsVerificationCache.get(videoId) || 0;
+  if (cachedAt > Date.now() - HLS_VERIFY_CACHE_MS) {
+    return { cached: true };
+  }
   const unsignedManifestUrl = getHlsUrl(videoId);
   const manifestUrl = TOKEN_AUTH_KEY
     ? getSignedHlsUrl(videoId)
@@ -363,15 +369,18 @@ async function verifyHls(videoId) {
     }
     return response;
   }, HLS_VERIFY_RETRIES, 'HLS manifest verification');
-  const segment = String(manifest.data).split(/\r?\n/).map((line) => line.trim()).find((line) => line && !line.startsWith('#') && /\.(ts|m4s)(\?|$)/i.test(line));
-  if (!segment) throw new Error('CDN HLS manifest contains no media segment');
-  const rawSegmentUrl = TOKEN_AUTH_KEY
-    ? new URL(segment, unsignedManifestUrl).toString()
-    : verificationUrl(new URL(segment, unsignedManifestUrl).toString());
-  const segmentUrl = TOKEN_AUTH_KEY
-    ? getSignedCdnUrl(rawSegmentUrl, Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS)
-    : rawSegmentUrl;
-  await withRetry(async () => {
+  const segments = String(manifest.data).split(/\r?\n/).map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#') && /\.(ts|m4s)(\?|$)/i.test(line));
+  if (!segments.length) throw new Error('CDN HLS manifest contains no media segment');
+  const segmentUrls = segments.map((segment) => {
+    const rawSegmentUrl = TOKEN_AUTH_KEY
+      ? new URL(segment, unsignedManifestUrl).toString()
+      : verificationUrl(new URL(segment, unsignedManifestUrl).toString());
+    return TOKEN_AUTH_KEY
+      ? getSignedCdnUrl(rawSegmentUrl, Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS)
+      : rawSegmentUrl;
+  });
+  const verifySegment = async (segmentUrl) => withRetry(async () => {
     // Verify the real media path, not only HEAD support. A small ranged GET
     // catches CDN token/origin failures while avoiding a full segment download.
     // Bunny can reject a Range request for a freshly-published TS object
@@ -407,7 +416,12 @@ async function verifyHls(videoId) {
     }
     return response;
   }, HLS_VERIFY_RETRIES, 'HLS segment verification');
-  return { manifestUrl, segmentUrl };
+  // Validate every VOD segment before publishing/returning HLS. Checking only
+  // segment 0 allowed partially uploaded trees to reach the player, where a
+  // later missing segment produced the recurring "video stream" error.
+  for (const segmentUrl of segmentUrls) await verifySegment(segmentUrl);
+  hlsVerificationCache.set(videoId, Date.now());
+  return { manifestUrl, segmentUrl: segmentUrls[0], segmentCount: segmentUrls.length };
 }
 
 function base64Url(buffer) {
