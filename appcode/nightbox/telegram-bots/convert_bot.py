@@ -486,17 +486,32 @@ def response_video_id(payload):
 
 
 def response_watch_url(payload):
-    """Read a final watch/link URL without accepting an unsigned media URL."""
+    """Read only a public NightBox watch/link URL.
+
+    Never return ``downloadUrl`` (or an arbitrary ``link`` value) to Telegram.
+    Download routes intentionally send ``Content-Disposition: attachment`` and
+    make a tap look like a file download instead of opening the player.
+    """
     if not isinstance(payload, dict):
         return ""
     video = payload.get("video") if isinstance(payload.get("video"), dict) else {}
-    return str(
-        payload.get("link")
-        or payload.get("watchUrl")
-        or video.get("link")
-        or video.get("watchUrl")
-        or ""
-    ).strip()
+    candidates = (
+        payload.get("watchUrl"),
+        video.get("watchUrl"),
+        payload.get("link"),
+        video.get("link"),
+    )
+    for candidate in candidates:
+        value = str(candidate or "").strip()
+        if not value.startswith(("http://", "https://")):
+            continue
+        try:
+            parsed = urlparse(value)
+        except ValueError:
+            continue
+        if parsed.path.startswith(("/watch/", "/l/")):
+            return value
+    return ""
 
 async def wait_for_approved_watch(video_id, chat_id, telegram_id="", timeout_seconds=3600, status_message=None):
     headers = backend_headers(chat_id, telegram_id)
@@ -889,7 +904,7 @@ async def handle(c, m):
             converted_text = "\n".join(part for part in [header, body or watch, footer] if part)
 
         await status.delete()
-        if m.photo or m.video or m.document or m.animation:
+        if (m.photo or m.video or m.document or m.animation) and BOT_KIND != "NIGHTHEAST_TO_NIGHTBOX":
             await m.copy(chat_id=m.chat.id, caption=converted_text or watch)
         else:
             await m.reply_text(converted_text or watch)
