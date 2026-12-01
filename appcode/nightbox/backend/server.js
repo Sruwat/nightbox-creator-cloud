@@ -474,15 +474,36 @@ app.post('/internal/workers/claim', requireWorker, (req, res) => {
     store.db.exec('COMMIT');
 
     const expiresAt = Math.floor(Date.now() / 1000) + 1800;
-    const sourceUrl = bunny.hasSourceTokenAuth()
-      ? bunny.getSignedDirectPlayUrl(job.videoId, expiresAt)
-      : bunny.getDirectPlayUrl(job.videoId);
+    // Traffic workers cannot read the primary VPS filesystem directly. In
+    // local-storage mode give them a short-lived, signed source URL served by
+    // this backend; Bunny URLs are still used for Bunny/DirectAdmin modes.
+    const sourceToken = encodePlaybackToken(job.videoId, null, expiresAt);
+    const sourceUrl = bunny.isLocalStorage()
+      ? `${PUBLIC_API_URL}/internal/workers/jobs/${encodeURIComponent(job.videoId)}/source?token=${encodeURIComponent(sourceToken)}`
+      : (bunny.hasSourceTokenAuth()
+        ? bunny.getSignedDirectPlayUrl(job.videoId, expiresAt)
+        : bunny.getDirectPlayUrl(job.videoId));
     return res.json({ job: { videoId: job.videoId, title: job.title, attempts, sourceUrl, sourceExpiresAt: new Date(expiresAt * 1000).toISOString() } });
   } catch (error) {
     try { store.db.exec('ROLLBACK'); } catch (_) { /* no-op */ }
     console.error('[Worker claim] Failed:', error.message);
     return res.status(500).json({ error: 'Unable to claim processing job' });
   }
+});
+
+// Secure source handoff for distributed workers when the primary uses local
+// storage. The worker receives only a short-lived signed URL and streams the
+// file; it never gets filesystem access or storage credentials.
+app.get('/internal/workers/jobs/:id/source', (req, res) => {
+  const decoded = decodePlaybackToken(String(req.query.token || ''));
+  if (!decoded || decoded.videoId !== req.params.id) return res.status(401).send('Invalid or expired worker source token');
+  if (!bunny.isLocalStorage()) return res.status(404).send('Local worker source is not enabled');
+  const sourcePath = bunny.getLocalPath(req.params.id);
+  if (!sourcePath || !fs.existsSync(sourcePath)) return res.status(404).send('Worker source not found');
+  res.setHeader('Content-Type', 'video/mp4');
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'private, no-store');
+  return res.sendFile(sourcePath, { acceptRanges: true, cacheControl: false });
 });
 
 app.post('/internal/workers/jobs/:id/progress', requireWorker, (req, res) => {
