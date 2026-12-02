@@ -468,6 +468,24 @@ db.exec(`
     ON creator_links(video_id, creator_id, created_at ASC);
   CREATE UNIQUE INDEX IF NOT EXISTS idx_creator_links_one_canonical
     ON creator_links(video_id, creator_id) WHERE canonical = 1;
+  -- Admin overview and creator analytics repeatedly join/filter these tables.
+  -- Keep the indexes additive so existing production databases upgrade safely.
+  CREATE INDEX IF NOT EXISTS idx_view_sessions_counted_qualified
+    ON view_sessions(counted, qualified_at);
+  CREATE INDEX IF NOT EXISTS idx_view_sessions_link_counted
+    ON view_sessions(link_id, counted, qualified_at);
+  CREATE INDEX IF NOT EXISTS idx_earnings_creator_created
+    ON earnings(creator_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_earnings_created
+    ON earnings(created_at);
+  CREATE INDEX IF NOT EXISTS idx_referral_earnings_created
+    ON referral_earnings(created_at);
+  CREATE INDEX IF NOT EXISTS idx_admin_earning_adjustments_created
+    ON admin_earning_adjustments(created_at);
+  CREATE INDEX IF NOT EXISTS idx_videos_owner_created
+    ON videos(owner_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_users_role_created
+    ON users(role, created_at);
 `);
 
 try { db.exec('ALTER TABLE earnings RENAME COLUMN amount_cents TO amount_micros'); } catch (error) {

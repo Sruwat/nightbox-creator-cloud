@@ -1966,6 +1966,7 @@ app.post('/api/views/:id/qualify', (req, res) => {
 });
 
 app.get('/api/creator/analytics', requireUser, (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const summary = store.db.prepare(`SELECT COUNT(s.id) AS views, COALESCE(SUM(e.amount_micros),0) AS earningsMicros FROM view_sessions s JOIN creator_links l ON l.id=s.link_id LEFT JOIN earnings e ON e.view_id=s.id WHERE l.creator_id = ? AND s.counted = 1`).get(req.user.id);
   const referralSummary = store.db.prepare('SELECT COALESCE(SUM(amount_micros),0) AS earningsMicros FROM referral_earnings WHERE source_creator_id=?').get(req.user.id);
   const adjustmentSummary = store.db.prepare('SELECT COALESCE(SUM(amount_micros),0) AS earningsMicros FROM admin_earning_adjustments WHERE creator_id=?').get(req.user.id);
@@ -1979,6 +1980,7 @@ app.get('/api/creator/analytics', requireUser, (req, res) => {
 });
 
 app.get('/api/creator/overview', requireUser, (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const cutoff = req.query.range === 'all' ? '' : "AND DATE(s.qualified_at) >= DATE('now','-6 days')";
   let dailyActivity = store.db.prepare(`
     SELECT DATE(s.qualified_at) AS date, COUNT(s.id) AS views,
@@ -2321,6 +2323,7 @@ app.get('/api/admin/bot-events', requireAdmin, (req, res) => {
   res.json({ events: store.db.prepare(`SELECT e.id,e.user_id AS userId,u.email,e.bot_name AS botName,e.event_type AS eventType,e.external_id AS externalId,e.video_id AS videoId,e.status,e.error,e.created_at AS createdAt FROM bot_events e LEFT JOIN users u ON u.id=e.user_id ORDER BY e.created_at DESC LIMIT ?`).all(limit) });
 });
 app.get('/api/admin/overview', requireAdmin, (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const datePattern = /^\d{4}-\d{2}-\d{2}$/;
   const startDate = String(req.query.start || '');
   const endDate = String(req.query.end || '');

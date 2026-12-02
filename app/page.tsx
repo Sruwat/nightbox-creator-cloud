@@ -6132,7 +6132,7 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
             <h2>Eligible-view rules</h2>
             <div className="three">
               <label>
-                Eligible percentage
+                Eligible percentage (of qualified views)
                 <input
                   type="number"
                   min="0"
@@ -6162,7 +6162,7 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
                 />
               </label>
               <label>
-                Minimum seconds
+                Minimum watch seconds
                 <input
                   type="number"
                   min="5"
@@ -6176,6 +6176,11 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
                 />
               </label>
             </div>
+            <p className="form-help">
+              Example: 40 means 40 of every 100 qualified views are counted.
+              A view must reach the minimum watch time first; duplicate views
+              are still limited by the IP/link/24h rule.
+            </p>
             <button className="btn btn-primary">Save earning rules</button>
           </form>
           <div className="card empty-state">
