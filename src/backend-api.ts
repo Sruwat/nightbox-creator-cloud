@@ -372,6 +372,13 @@ export async function getAdminCpm(token: string) {
   const response = await fetch(`${BACKEND_URL}/api/admin/cpm`, { headers: authHeaders(token) });
   return parseResponse<{ rates: Array<{ country: string; cpmCents: number }> }>(response);
 }
+export async function getAdminRevenueControls(token: string) {
+  const response = await fetch(`${BACKEND_URL}/api/admin/revenue-controls`, { headers: authHeaders(token) });
+  return parseResponse<{
+    rates: Array<{ country: string; cpmCents: number }>;
+    rules: { eligiblePercent: number; maxViewsPerIp24h: number; minimumWatchSeconds: number };
+  }>(response);
+}
 export async function updateAdminCpm(token: string, country: string, cpmCents: number) {
   const response = await fetch(`${BACKEND_URL}/api/admin/cpm/${encodeURIComponent(country)}`, { method: "PUT", headers: { ...authHeaders(token), "Content-Type": "application/json" }, body: JSON.stringify({ cpmCents }) });
   return parseResponse<{ country: string; cpmCents: number }>(response);

@@ -56,6 +56,7 @@ import {
   getAdminPayments,
   getAdminPlans,
   getAdminReferrals,
+  getAdminRevenueControls,
   getAdminReports,
   getAdminSettings,
   getAdminSubscriptions,
@@ -6069,10 +6070,10 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
       setError("Admin session expired");
       return;
     }
-    Promise.all([getAdminCpm(token), getAdminViewRules(token)])
-      .then(([cpm, viewRules]) => {
-        setRates(cpm.rates);
-        setRules(viewRules.rules);
+    getAdminRevenueControls(token)
+      .then((controls) => {
+        setRates(controls.rates);
+        setRules(controls.rules);
       })
       .catch((e) =>
         setError(

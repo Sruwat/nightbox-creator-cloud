@@ -2091,6 +2091,11 @@ app.post('/api/creator/withdrawals', requireUser, (req, res) => {
 });
 
 app.get('/api/admin/cpm', requireAdmin, (req, res) => res.json({ rates: store.db.prepare('SELECT country,cpm_cents AS cpmCents,updated_at AS updatedAt FROM cpm_rates ORDER BY country').all() }));
+app.get('/api/admin/revenue-controls', requireAdmin, (req, res) => {
+  const rates = store.db.prepare('SELECT country,cpm_cents AS cpmCents,updated_at AS updatedAt FROM cpm_rates ORDER BY country').all();
+  const rules = store.db.prepare('SELECT eligible_percent AS eligiblePercent,max_views_per_ip_24h AS maxViewsPerIp24h,minimum_watch_seconds AS minimumWatchSeconds FROM view_rules WHERE id = 1').get();
+  res.json({ rates, rules });
+});
 app.get('/api/admin/referrals', requireAdmin, (req, res) => res.json({ referrals: store.db.prepare(`SELECT r.id,r.video_id AS videoId,r.view_id AS viewId,r.percentage,r.amount_micros AS amountMicros,r.country,r.created_at AS createdAt,source.email AS sourceEmail,importing.email AS importingEmail FROM referral_earnings r JOIN users source ON source.id=r.source_creator_id JOIN users importing ON importing.id=r.importing_creator_id ORDER BY r.created_at DESC LIMIT 500`).all() }));
 
 app.get('/api/admin/creators/:id/earning-adjustments', requireAdmin, (req, res) => {
