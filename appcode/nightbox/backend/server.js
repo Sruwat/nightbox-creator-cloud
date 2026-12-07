@@ -2134,6 +2134,14 @@ app.put('/api/admin/cpm/:country', requireAdmin, (req, res) => {
   store.db.prepare('INSERT INTO cpm_rates(country,cpm_cents,updated_at) VALUES(?,?,?) ON CONFLICT(country) DO UPDATE SET cpm_cents=excluded.cpm_cents,updated_at=excluded.updated_at').run(country, cpmCents, store.now());
   res.json({ country, cpmCents });
 });
+app.delete('/api/admin/cpm/:country', requireAdmin, (req, res) => {
+  const country = String(req.params.country).toUpperCase();
+  if (!/^[A-Z]{2}$/.test(country)) return res.status(400).json({ error: 'Country must be ISO-3166 alpha-2' });
+  if (country === 'ZZ') return res.status(400).json({ error: 'The global fallback rate cannot be deleted; update it instead' });
+  const result = store.db.prepare('DELETE FROM cpm_rates WHERE country=?').run(country);
+  if (!result.changes) return res.status(404).json({ error: 'Country override not found' });
+  res.json({ deleted: true, country });
+});
 app.get('/api/admin/view-rules', requireAdmin, (req, res) => res.json({ rules: store.db.prepare('SELECT eligible_percent AS eligiblePercent,max_views_per_ip_24h AS maxViewsPerIp24h,minimum_watch_seconds AS minimumWatchSeconds FROM view_rules WHERE id = 1').get() }));
 app.put('/api/admin/view-rules', requireAdmin, (req, res) => {
   const eligiblePercent = Number(req.body?.eligiblePercent);

@@ -383,6 +383,10 @@ export async function updateAdminCpm(token: string, country: string, cpmCents: n
   const response = await fetch(`${BACKEND_URL}/api/admin/cpm/${encodeURIComponent(country)}`, { method: "PUT", headers: { ...authHeaders(token), "Content-Type": "application/json" }, body: JSON.stringify({ cpmCents }) });
   return parseResponse<{ country: string; cpmCents: number }>(response);
 }
+export async function deleteAdminCpm(token: string, country: string) {
+  const response = await fetch(`${BACKEND_URL}/api/admin/cpm/${encodeURIComponent(country)}`, { method: "DELETE", headers: authHeaders(token) });
+  return parseResponse<{ deleted: boolean; country: string }>(response);
+}
 export async function getAdminPlans(token: string) {
   const response = await fetch(`${BACKEND_URL}/api/admin/plans`, { headers: authHeaders(token) });
   return parseResponse<{ plans: Array<{ id: string; name: string; priceMinor: number; currency: string; durationDays: number; recurring: number; active: number }> }>(response);

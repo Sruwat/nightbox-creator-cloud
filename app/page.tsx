@@ -44,6 +44,7 @@ import {
   createCreatorApiKey,
   createCreatorTicket,
   createCreatorVideoLink,
+  deleteAdminCpm,
   createWithdrawal,
   deleteAdminTicket,
   deleteAdminVideo,
@@ -3861,7 +3862,7 @@ function UserOverview({
           <div>
             <span>TRANSPARENT MONETIZATION</span>
             <h2>Country CPM rates</h2>
-            <p>Every country starts at $10.00 per 1,000 eligible views.</p>
+            <p>Every country starts at {money(defaultCpm / 100)} per 1,000 eligible views.</p>
           </div>
           <button
             className="btn btn-outline"
@@ -3880,7 +3881,7 @@ function UserOverview({
           ))}
         </div>
         <small className="creator-rate-footnote">
-          All countries use the $10.00 default unless NightBox adds a specific
+          All countries use the {money(defaultCpm / 100)} default unless NightBox adds a specific
           country override. Past eligible views keep their recorded rate.
         </small>
       </section>
@@ -4233,6 +4234,7 @@ function Analytics({ token }: { token: string }) {
   const rates = data.rates.length
     ? data.rates
     : [{ country: "ZZ", cpmCents: 1000 }];
+  const defaultCpm = configuredCpm(rates);
   return (
     <>
       <AppTitle eyebrow="PERFORMANCE" title="Analytics" />
@@ -4259,12 +4261,12 @@ function Analytics({ token }: { token: string }) {
             <span>ACTIVE MONETIZATION RULES</span>
             <h2>Country CPM rates</h2>
             <p>
-              Every country uses the $10.00 default per 1,000 eligible views
+              Every country uses the {money(defaultCpm / 100)} default per 1,000 eligible views
               unless a specific override is configured.
             </p>
           </div>
           <strong className="rate-highlight">
-            $10.00 <small>CPM / 1,000 views</small>
+            {money(defaultCpm / 100)} <small>CPM / 1,000 views</small>
           </strong>
         </div>
         <div className="creator-rates-grid">
@@ -4286,7 +4288,7 @@ function Analytics({ token }: { token: string }) {
           ))}
         </div>
         <small className="creator-rate-footnote">
-          The $10.00 default applies to countries without a specific override.
+          The {money(defaultCpm / 100)} default applies to countries without a specific override.
           Previous eligible views keep the rate recorded when they qualified.
         </small>
       </section>
@@ -4315,7 +4317,7 @@ function Analytics({ token }: { token: string }) {
             ))
           ) : (
             <p className="empty-copy">
-              No eligible views yet. Your $10.00 default CPM is ready for every
+              No eligible views yet. Your {money(defaultCpm / 100)} default CPM is ready for every
               country.
             </p>
           )}
@@ -5609,6 +5611,7 @@ function AdminEarnings({ go }: { go: (path: string) => void }) {
   const [rates, setRates] = useState<
     Array<{ country: string; cpmCents: number }>
   >([]);
+  const [draftRates, setDraftRates] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   useEffect(() => {
     const token = sessionStorage.getItem("nightbox-admin-token");
@@ -6073,6 +6076,7 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
     getAdminRevenueControls(token)
       .then((controls) => {
         setRates(controls.rates);
+        setDraftRates(Object.fromEntries(controls.rates.map((rate) => [rate.country, (rate.cpmCents / 100).toFixed(2)])));
         setRules(controls.rules);
       })
       .catch((e) =>
@@ -6092,6 +6096,18 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
       load();
     } catch (error) {
       toast(error instanceof Error ? error.message : "Unable to update CPM");
+    }
+  };
+  const remove = async (country: string) => {
+    const token = sessionStorage.getItem("nightbox-admin-token");
+    if (!token || country === "ZZ") return;
+    if (!window.confirm(`Delete the ${country} country CPM override?`)) return;
+    try {
+      await deleteAdminCpm(token, country);
+      toast(`${country} CPM override deleted`);
+      load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Unable to delete CPM override");
     }
   };
   const add = async (e: React.FormEvent) => {
@@ -6187,9 +6203,9 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
           <div className="card empty-state">
             <h2>Country CPM rates</h2>
             <p>
-              Default rate: $10 per 1,000 eligible views ($0.01 per counted
-              view). Add a country override below; unconfigured countries use
-              ZZ.
+              The ZZ row is the global/default CPM for every country without an
+              override. Country rows take priority over ZZ. Update ZZ to change
+              the overall CPM; country overrides can be deleted.
             </p>
             <form className="three" onSubmit={add}>
               <label>
@@ -6226,7 +6242,8 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
                 type="number"
                 min="0"
                 step="0.01"
-                defaultValue={(rate.cpmCents / 100).toFixed(2)}
+                value={draftRates[rate.country] ?? (rate.cpmCents / 100).toFixed(2)}
+                onChange={(event) => setDraftRates((current) => ({ ...current, [rate.country]: event.target.value }))}
               />,
               <Pill
                 key={`status-${rate.country}`}
@@ -6236,13 +6253,18 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
               </Pill>,
               <button
                 key={`save-${rate.country}`}
-                onClick={(event) => {
-                  const input = event.currentTarget.parentElement
-                    ?.children[1] as HTMLInputElement;
-                  save(rate.country, input.value);
-                }}
+                onClick={() => save(rate.country, draftRates[rate.country] ?? (rate.cpmCents / 100).toFixed(2))}
               >
                 Save
+              </button>,
+              <button
+                key={`delete-${rate.country}`}
+                type="button"
+                disabled={rate.country === "ZZ"}
+                title={rate.country === "ZZ" ? "Update the fallback instead of deleting it" : "Delete country override"}
+                onClick={() => remove(rate.country)}
+              >
+                {rate.country === "ZZ" ? "Required fallback" : "Delete"}
               </button>,
             ])}
           />
