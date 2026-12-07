@@ -1839,6 +1839,11 @@ function eligibleViewForRules(session, rules) {
   return (ordinal % 100) < eligiblePercent;
 }
 
+function globalCpmCents() {
+  const rate = store.db.prepare("SELECT cpm_cents FROM cpm_rates WHERE country = 'ZZ'").get();
+  return Number(rate?.cpm_cents || 0);
+}
+
 function recordViewAtStart(session) {
   const rules = store.db.prepare('SELECT * FROM view_rules WHERE id = 1').get();
   const ipRule = store.db.prepare('SELECT max_views_per_ip_24h AS maxViews FROM view_rules WHERE id=1').get();
@@ -1857,9 +1862,7 @@ function recordViewAtStart(session) {
 
   if (!eligibleViewForRules(session, rules)) return { counted: false, filtered: true };
 
-  const rate = store.db.prepare('SELECT cpm_cents FROM cpm_rates WHERE country = ?').get(session.country)
-    || store.db.prepare("SELECT cpm_cents FROM cpm_rates WHERE country = 'ZZ'").get();
-  const cpmCents = rate?.cpm_cents || 0;
+  const cpmCents = globalCpmCents();
   const grossAmountMicros = cpmCents * 10;
   const referralPercent = Math.max(0, Math.min(100, Number(process.env.REFERRAL_PERCENT || 5)));
   const videoOwner = store.db.prepare('SELECT v.owner_id AS ownerId, v.id AS videoId FROM videos v JOIN creator_links l ON l.video_id=v.id WHERE l.id=?').get(session.link_id);
@@ -1946,8 +1949,7 @@ app.post('/api/views/:id/qualify', (req, res) => {
     store.db.prepare('UPDATE view_sessions SET qualified_at = ?, counted = 0 WHERE id = ?').run(store.now(), session.id);
     return res.json({ counted: false, filtered: true });
   }
-  const rate = store.db.prepare('SELECT cpm_cents FROM cpm_rates WHERE country = ?').get(session.country) || store.db.prepare("SELECT cpm_cents FROM cpm_rates WHERE country = 'ZZ'").get();
-  const cpmCents = rate?.cpm_cents || 0;
+  const cpmCents = globalCpmCents();
   const grossAmountMicros = cpmCents * 10;
   const referralPercent = Math.max(0, Math.min(100, Number(process.env.REFERRAL_PERCENT || 5)));
   const videoOwner = store.db.prepare('SELECT v.owner_id AS ownerId, v.id AS videoId FROM videos v JOIN creator_links l ON l.video_id=v.id WHERE l.id=?').get(session.link_id);
@@ -1971,7 +1973,7 @@ app.get('/api/creator/analytics', requireUser, (req, res) => {
   const referralSummary = store.db.prepare('SELECT COALESCE(SUM(amount_micros),0) AS earningsMicros FROM referral_earnings WHERE source_creator_id=?').get(req.user.id);
   const adjustmentSummary = store.db.prepare('SELECT COALESCE(SUM(amount_micros),0) AS earningsMicros FROM admin_earning_adjustments WHERE creator_id=?').get(req.user.id);
   const countries = store.db.prepare(`SELECT s.country, COUNT(s.id) AS views, COALESCE(SUM(e.amount_micros),0) AS earningsMicros, COALESCE(MAX(e.cpm_cents),0) AS cpmCents FROM view_sessions s JOIN creator_links l ON l.id=s.link_id LEFT JOIN earnings e ON e.view_id=s.id WHERE l.creator_id = ? AND s.counted = 1 GROUP BY s.country ORDER BY views DESC`).all(req.user.id);
-  const rates = store.db.prepare(`SELECT country,cpm_cents AS cpmCents FROM cpm_rates ORDER BY CASE WHEN country='ZZ' THEN 1 ELSE 0 END,country`).all();
+  const rates = store.db.prepare("SELECT country,cpm_cents AS cpmCents FROM cpm_rates WHERE country='ZZ'").all();
   res.json({
     summary: { views: Number(summary?.views || 0), earningsMicros: Number(summary?.earningsMicros || 0) + Number(referralSummary?.earningsMicros || 0) + Number(adjustmentSummary?.earningsMicros || 0) },
     countries: countries.map((row) => ({ ...row, views: Number(row.views || 0), earningsMicros: Number(row.earningsMicros || 0), cpmCents: Number(row.cpmCents || 0) })),
@@ -2037,7 +2039,7 @@ app.get('/api/public/creators/:slug/profile', (req, res) => {
 });
 
 app.get('/api/cpm', (_req, res) => {
-  const rates = store.db.prepare(`SELECT country,cpm_cents AS cpmCents FROM cpm_rates ORDER BY CASE WHEN country='ZZ' THEN 1 ELSE 0 END,country`).all();
+  const rates = store.db.prepare("SELECT country,cpm_cents AS cpmCents FROM cpm_rates WHERE country='ZZ'").all();
   res.set('Cache-Control', 'public, max-age=60');
   res.json({ rates });
 });
@@ -2090,9 +2092,9 @@ app.post('/api/creator/withdrawals', requireUser, (req, res) => {
   res.status(201).json({ withdrawal: { id: request.id, amountMicros, method, payoutAccount, status: 'pending', requestedAt: request.requestedAt }, balanceMicros: creatorBalance(req.user.id) });
 });
 
-app.get('/api/admin/cpm', requireAdmin, (req, res) => res.json({ rates: store.db.prepare('SELECT country,cpm_cents AS cpmCents,updated_at AS updatedAt FROM cpm_rates ORDER BY country').all() }));
+app.get('/api/admin/cpm', requireAdmin, (req, res) => res.json({ rates: store.db.prepare("SELECT country,cpm_cents AS cpmCents,updated_at AS updatedAt FROM cpm_rates WHERE country='ZZ'").all() }));
 app.get('/api/admin/revenue-controls', requireAdmin, (req, res) => {
-  const rates = store.db.prepare('SELECT country,cpm_cents AS cpmCents,updated_at AS updatedAt FROM cpm_rates ORDER BY country').all();
+  const rates = store.db.prepare("SELECT country,cpm_cents AS cpmCents,updated_at AS updatedAt FROM cpm_rates WHERE country='ZZ'").all();
   const rules = store.db.prepare('SELECT eligible_percent AS eligiblePercent,max_views_per_ip_24h AS maxViewsPerIp24h,minimum_watch_seconds AS minimumWatchSeconds FROM view_rules WHERE id = 1').get();
   res.json({ rates, rules });
 });
@@ -2131,6 +2133,7 @@ app.put('/api/admin/cpm/:country', requireAdmin, (req, res) => {
   const country = String(req.params.country).toUpperCase();
   const cpmCents = Number(req.body?.cpmCents);
   if (!/^[A-Z]{2}$/.test(country) || !Number.isInteger(cpmCents) || cpmCents < 0) return res.status(400).json({ error: 'Country must be ISO-3166 alpha-2 and CPM must be a non-negative integer in cents' });
+  if (country !== 'ZZ') return res.status(400).json({ error: 'NightBox uses one global CPM; update the ZZ fallback rate' });
   store.db.prepare('INSERT INTO cpm_rates(country,cpm_cents,updated_at) VALUES(?,?,?) ON CONFLICT(country) DO UPDATE SET cpm_cents=excluded.cpm_cents,updated_at=excluded.updated_at').run(country, cpmCents, store.now());
   res.json({ country, cpmCents });
 });
@@ -2531,9 +2534,7 @@ app.put('/api/admin/views/:id', requireAdmin, (req, res) => {
     } else {
       const link = store.db.prepare('SELECT creator_id,video_id FROM creator_links WHERE id=?').get(session.link_id);
       const owner = store.db.prepare('SELECT owner_id AS ownerId FROM videos WHERE id=?').get(link.video_id);
-      const rate = store.db.prepare('SELECT cpm_cents FROM cpm_rates WHERE country=?').get(session.country)
-        || store.db.prepare("SELECT cpm_cents FROM cpm_rates WHERE country='ZZ'").get();
-      const cpmCents = rate?.cpm_cents || 0;
+      const cpmCents = globalCpmCents();
       const grossAmountMicros = cpmCents * 10;
       const referralPercent = Math.max(0, Math.min(100, Number(process.env.REFERRAL_PERCENT || 5)));
       const referralAmountMicros = owner?.ownerId && owner.ownerId !== link.creator_id ? Math.floor(grossAmountMicros * referralPercent / 100) : 0;

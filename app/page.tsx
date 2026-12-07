@@ -587,9 +587,9 @@ function PublicCountryRates({ go }: { go: (path: string) => void }) {
           <Pill tone="orange">TRANSPARENT CREATOR PAYOUTS</Pill>
           <h2>Know the rate before you share.</h2>
           <p>
-            Check the current admin-configured payout rate for each viewer
-            country, without signing in. Rates are shown in USD per 1,000
-            eligible views.
+            Check the current admin-configured global payout rate, without
+            signing in. The same rate applies to every viewer and is shown in
+            USD per 1,000 eligible views.
           </p>
           <button
             className="btn btn-primary"
@@ -602,7 +602,7 @@ function PublicCountryRates({ go }: { go: (path: string) => void }) {
           <div className="public-cpm-rate-heading">
             <div>
               <span>LIVE RATE CARD</span>
-              <h3>Country CPM</h3>
+            <h3>Global CPM</h3>
             </div>
             <span className="public-cpm-live">
               <i /> Public · no sign-in
@@ -617,9 +617,7 @@ function PublicCountryRates({ go }: { go: (path: string) => void }) {
                   <span>
                     <b>{displayRateCountry(rate.country)}</b>
                     <small>
-                      {rate.country === "ZZ"
-                        ? "Default rate when no country-specific override is configured"
-                        : "Rate for eligible views from this country"}
+                      "Same rate applies to every country"
                     </small>
                   </span>
                   <strong>
@@ -636,9 +634,9 @@ function PublicCountryRates({ go }: { go: (path: string) => void }) {
             </p>
           )}
           <small className="public-cpm-footnote">
-            A view must meet NightBox eligibility rules to earn. The default
-            rate applies when no country-specific override exists. Past eligible
-            views keep the rate recorded when they qualified.
+            A view must meet NightBox eligibility rules to earn. Country is
+            tracked for analytics only; it does not change the global CPM. Past
+            eligible views keep the rate recorded when they qualified.
           </small>
         </div>
       </div>
@@ -3861,7 +3859,7 @@ function UserOverview({
         <div className="creator-rate-heading">
           <div>
             <span>TRANSPARENT MONETIZATION</span>
-            <h2>Country CPM rates</h2>
+            <h2>Global CPM rate</h2>
             <p>Every country starts at {money(defaultCpm / 100)} per 1,000 eligible views.</p>
           </div>
           <button
@@ -4261,8 +4259,7 @@ function Analytics({ token }: { token: string }) {
             <span>ACTIVE MONETIZATION RULES</span>
             <h2>Country CPM rates</h2>
             <p>
-              Every country uses the {money(defaultCpm / 100)} default per 1,000 eligible views
-              unless a specific override is configured.
+              Every country uses the same {money(defaultCpm / 100)} CPM per 1,000 eligible views.
             </p>
           </div>
           <strong className="rate-highlight">
@@ -4280,16 +4277,14 @@ function Analytics({ token }: { token: string }) {
               <b>{displayRateCountry(rate.country)}</b>
               <span>{money(rate.cpmCents / 100)}</span>
               <i>
-                {rate.country === "ZZ"
-                  ? "All-country default"
-                  : "Country-specific"}
+                "Global for all countries"
               </i>
             </div>
           ))}
         </div>
         <small className="creator-rate-footnote">
-          The {money(defaultCpm / 100)} default applies to countries without a specific override.
-          Previous eligible views keep the rate recorded when they qualified.
+          Country is shown in analytics only. The global CPM applies to every
+          country. Previous eligible views keep the rate recorded when they qualified.
         </small>
       </section>
       <section className="card creator-rates-table creator-performance-table">
@@ -5716,8 +5711,8 @@ function AdminEarnings({ go }: { go: (path: string) => void }) {
                       <td>{money(rate.cpmCents / 100)}</td>
                       <td>
                         {rate.country === "ZZ"
-                          ? "Fallback"
-                          : "Country override"}
+                          ? "Global rate"
+                          : "Legacy rate"}
                       </td>
                     </tr>
                   ))}
@@ -6075,8 +6070,9 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
     }
     getAdminRevenueControls(token)
       .then((controls) => {
-        setRates(controls.rates);
-        setDraftRates(Object.fromEntries(controls.rates.map((rate) => [rate.country, (rate.cpmCents / 100).toFixed(2)])));
+        const globalRates = controls.rates.filter((rate) => rate.country === "ZZ");
+        setRates(globalRates);
+        setDraftRates(Object.fromEntries(globalRates.map((rate) => [rate.country, (rate.cpmCents / 100).toFixed(2)])));
         setRules(controls.rules);
       })
       .catch((e) =>
@@ -6114,8 +6110,8 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
     e.preventDefault();
     const country = newCountry.trim().toUpperCase();
     const amount = Number(newCpm);
-    if (!/^[A-Z]{2}$/.test(country) || !Number.isFinite(amount) || amount < 0) {
-      toast("Use a valid ISO country code and CPM");
+    if (country !== "ZZ" || !Number.isFinite(amount) || amount < 0) {
+      toast("Use ZZ for the global CPM and enter a valid rate");
       return;
     }
     await save(country, String(amount));
@@ -6203,19 +6199,19 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
           <div className="card empty-state">
             <h2>Country CPM rates</h2>
             <p>
-              The ZZ row is the global/default CPM for every country without an
-              override. Country rows take priority over ZZ. Update ZZ to change
-              the overall CPM; country overrides can be deleted.
+              NightBox uses one global CPM for every viewer and creator. Country
+              detection is retained only for analytics; it does not change the
+              payout rate. Update the ZZ row to change the overall CPM.
             </p>
             <form className="three" onSubmit={add}>
               <label>
-                Country code
+                Global rate code
                 <input
                   required
                   maxLength={2}
                   value={newCountry}
                   onChange={(e) => setNewCountry(e.target.value)}
-                  placeholder="IN"
+                  placeholder="ZZ"
                 />
               </label>
               <label>
@@ -6230,7 +6226,7 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
                   placeholder="10.00"
                 />
               </label>
-              <button className="btn btn-dark">Add or update country</button>
+              <button className="btn btn-dark">Update global CPM</button>
             </form>
           </div>
           <DataTable
@@ -6264,7 +6260,7 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
                 title={rate.country === "ZZ" ? "Update the fallback instead of deleting it" : "Delete country override"}
                 onClick={() => remove(rate.country)}
               >
-                {rate.country === "ZZ" ? "Required fallback" : "Delete"}
+                "Global rate"
               </button>,
             ])}
           />
