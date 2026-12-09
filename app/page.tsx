@@ -5606,7 +5606,6 @@ function AdminEarnings({ go }: { go: (path: string) => void }) {
   const [rates, setRates] = useState<
     Array<{ country: string; cpmCents: number }>
   >([]);
-  const [draftRates, setDraftRates] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   useEffect(() => {
     const token = sessionStorage.getItem("nightbox-admin-token");
@@ -6054,6 +6053,7 @@ function LiveAdminRevenue({ toast }: { toast: (s: string) => void }) {
   const [rates, setRates] = useState<
     Array<{ country: string; cpmCents: number }>
   >([]);
+  const [draftRates, setDraftRates] = useState<Record<string, string>>({});
   const [rules, setRules] = useState({
     eligiblePercent: 100,
     maxViewsPerIp24h: 5,
