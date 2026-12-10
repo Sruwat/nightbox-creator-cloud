@@ -1410,6 +1410,21 @@ app.post('/api/creator/video-notifications/:id/ack', (req, res) => {
 
 app.post('/api/videos/:id/playback-token', async (req, res) => {
   let video = videoLifecycle(req.params.id);
+  if (!video) return res.status(404).json({ error: 'Video not found' });
+  // A previous cleanup could mark a DB row deleted after the local copy was
+  // removed even though the DirectAdmin MP4 migration had already succeeded.
+  // Reconcile that state on the first playback request instead of making the
+  // creator re-upload a video that still exists in the configured storage.
+  if (video.status === 'deleted' && bunny.isDirectAdminStorage()) {
+    try {
+      await bunny.getVideo(video.id);
+      store.db.prepare("UPDATE videos SET status='active',playback_status='processing',playback_error=NULL,processing_status='queued',processing_stage='queued',processing_progress=0,processing_error=NULL,processing_attempts=0,hls_url=NULL,visibility=CASE WHEN approval_status='approved' THEN 'hidden' ELSE visibility END WHERE id=?").run(video.id);
+      store.db.prepare("INSERT OR REPLACE INTO video_jobs (video_id,job_type,status,attempts,last_error,next_attempt_at,locked_at,updated_at) VALUES (?, 'hls', 'queued', 0, NULL, NULL, NULL, ?)").run(video.id, store.now());
+      video = videoLifecycle(video.id);
+    } catch (error) {
+      console.warn(`[Playback] Deleted video ${video.id} has no recoverable DirectAdmin source: ${String(error.message || error).slice(0, 300)}`);
+    }
+  }
   if (!video || video.status === 'deleted') return res.status(404).json({ error: 'Video not found' });
   // A failed HLS job must not block playback when the original MP4 still
   // exists. Repair/requeue the HLS job and let the existing MP4 fallback play
