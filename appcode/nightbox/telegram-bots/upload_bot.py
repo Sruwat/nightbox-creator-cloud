@@ -250,11 +250,16 @@ async def upload_to_backend(file_path, file_name, title, chat_id):
 
 
 async def deliver_approved_link(client, source_message, video_id, chat_id, caption, status_message):
-    """Publish the stable watch link and keep monitoring its processing state."""
+    """Publish only the stable NightBox link and keep monitoring its processing state.
+
+    Do not copy the original Telegram media back into the chat: tapping that
+    media opens Telegram/the device's default player instead of the NightBox
+    watch link and app deep-link flow.
+    """
     try:
         watch_url = f"{PUBLIC_WATCH_URL}/watch/{video_id}"
         final_caption = build_upload_caption(source_message, watch_url)
-        await source_message.copy(chat_id=chat_id, caption=final_caption or watch_url)
+        await client.send_message(chat_id, final_caption or watch_url, disable_web_page_preview=False)
         await status_message.edit_text(
             "⏳ **Video is processing**\n\n"
             "Your watch link is ready. The video will switch to fast streaming automatically after processing."
