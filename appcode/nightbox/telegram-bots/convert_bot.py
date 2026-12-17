@@ -68,7 +68,9 @@ NIGHTHEAST_INTEGRATION_KEY = (
 # reserves this code for the common exclusive feed, so it can be used as a
 # single controlled fallback when a forwarded creator code is stale/mismatched
 # or when a user sends only the Nightheast URL.
-NIGHTHEAST_FALLBACK_ACCESS_CODE = os.getenv("NIGHTHEAST_FALLBACK_ACCESS_CODE", "143143").strip()
+# Never ship a default resolver/access code in source.  URL-only resolution is
+# allowed only when the trusted resolver explicitly supports it.
+NIGHTHEAST_FALLBACK_ACCESS_CODE = os.getenv("NIGHTHEAST_FALLBACK_ACCESS_CODE", "").strip()
 
 # --- CRITICAL: TERABOX COOKIE ---
 TERABOX_NDUS = os.getenv("TERABOX_NDUS") # Get this from your browser cookies
@@ -87,6 +89,10 @@ ACCESS_CODE_PATTERN = re.compile(
     r"(?:access\s*code|access\s*key|code)\s*[:#-]?\s*([A-Za-z0-9_-]{4,32})",
     re.IGNORECASE,
 )
+NIGHTHEAST_BARE_ID_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_-])([A-Za-z0-9][A-Za-z0-9_-]{11,127})(?![A-Za-z0-9_-])"
+)
+NIGHTHEAST_BARE_CODE_PATTERN = re.compile(r"(?<![A-Za-z0-9_-])([0-9]{4,12})(?![A-Za-z0-9_-])")
 
 BROWSER_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -159,6 +165,44 @@ def is_nightheast_link(url):
 def extract_access_code(text):
     match = ACCESS_CODE_PATTERN.search(text or "")
     return match.group(1) if match else ""
+
+
+def extract_nightheast_input(text):
+    """Return a safe Nightheast URL/id and optional access code.
+
+    The official player accepts a bare media id followed by a code, while the
+    bot historically accepted only a share URL.  Keep URL parsing strict and
+    only accept a bare token that is long, hyphenated, and not a numeric code.
+    """
+    raw = str(text or "").strip()
+    urls = URL_PATTERN.findall(raw)
+    for candidate in urls:
+        video_id = extract_nightheast_video_id(candidate)
+        if video_id:
+            code = extract_access_code(raw)
+            if not code:
+                try:
+                    query = parse_qs(urlparse(candidate).query)
+                    code = (query.get("accessCode") or query.get("access_code") or query.get("code") or [""])[0]
+                except Exception:
+                    code = ""
+            if not code:
+                remainder = raw.replace(candidate, " ")
+                codes = NIGHTHEAST_BARE_CODE_PATTERN.findall(remainder)
+                code = codes[-1] if codes else ""
+            return candidate, video_id, str(code).strip()
+
+    candidates = NIGHTHEAST_BARE_ID_PATTERN.findall(raw)
+    for candidate in candidates:
+        if "-" not in candidate or candidate.isdigit():
+            continue
+        code = extract_access_code(raw)
+        if not code:
+            remainder = raw.replace(candidate, " ")
+            codes = NIGHTHEAST_BARE_CODE_PATTERN.findall(remainder)
+            code = codes[-1] if codes else ""
+        return f"https://nightheast.com/video/{candidate}", candidate, code.strip()
+    return "", "", ""
 
 # ── VALIDATION ──
 
@@ -297,7 +341,7 @@ async def download_generic(url, tmp_dir):
     except Exception as e: raise Exception(f"yt-dlp error: {e}")
 
 
-async def download_nightheast(url, message_text, tmp_dir, download_media=True):
+async def download_nightheast(url, message_text, tmp_dir, download_media=True, supplied_access_code=""):
     """Resolve a Nightheast app link through the authenticated integration API."""
     if not NIGHTHEAST_API_URL or not NIGHTHEAST_INTEGRATION_KEY:
         raise Exception(
@@ -306,7 +350,7 @@ async def download_nightheast(url, message_text, tmp_dir, download_media=True):
         )
 
     video_id = extract_nightheast_video_id(url)
-    access_code = extract_access_code(message_text)
+    access_code = str(supplied_access_code or extract_access_code(message_text) or "").strip()
     if not access_code:
         parsed = urlparse(url)
         query = parse_qs(parsed.query)
@@ -773,6 +817,9 @@ async def handle(c, m):
     urls = URL_PATTERN.findall(text)
     tmp = tempfile.mkdtemp()
     has_video_media = bool(m.video or m.document or m.animation)
+    nightheast_input = ("", "", "")
+    if BOT_KIND == "NIGHTHEAST_TO_NIGHTBOX":
+        nightheast_input = extract_nightheast_input(text)
     # Nightheast share posts often include a tiny Telegram preview alongside
     # the real share URL. Prefer the authenticated resolver whenever the URL
     # is present; validating the preview as the source causes false
@@ -785,12 +832,14 @@ async def handle(c, m):
         ),
         None,
     ) if BOT_KIND == "NIGHTHEAST_TO_NIGHTBOX" else None
+    if not nightheast_url and nightheast_input[0]:
+        nightheast_url = nightheast_input[0]
     if nightheast_url:
         has_video_media = False
-    if not urls and not has_video_media:
+    if not urls and not has_video_media and not nightheast_url:
         if BOT_KIND == "NIGHTHEAST_TO_NIGHTBOX":
             await m.reply_text(
-                "Send the Nightheast link with its access code, or forward the actual video message."
+                "Send a Nightheast link or video ID with its access code, or forward the actual video message."
             )
         return
 
@@ -866,7 +915,13 @@ async def handle(c, m):
                 if is_nightheast_link(url) and extract_nightheast_video_id(url):
                     await status.edit_text("⏳ Contacting Nightheast resolver and sending source to NightBox...")
                     info = await asyncio.wait_for(
-                        download_nightheast(url, text, tmp, download_media=False),
+                        download_nightheast(
+                            url,
+                            text,
+                            tmp,
+                            download_media=False,
+                            supplied_access_code=nightheast_input[2],
+                        ),
                         timeout=120,
                     )
                 elif any(x in url.lower() for x in ["terabox", "1024"]) and BOT_KIND == "TERABOX":
