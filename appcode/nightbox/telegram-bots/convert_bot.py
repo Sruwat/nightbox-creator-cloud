@@ -4,6 +4,8 @@ PREMIUM VERSION - Supports NDUS Cookie for Perfect TeraBox Downloads
 """
 import aiohttp
 import aiofiles
+import hashlib
+import hmac
 import json
 import subprocess
 import shutil
@@ -363,16 +365,28 @@ async def download_nightheast(url, message_text, tmp_dir, download_media=True, s
     resolver_url = NIGHTHEAST_API_URL
     if not resolver_url.endswith("/resolve"):
         resolver_url = f"{resolver_url}/resolve"
-    headers = {
-        "X-Nightheast-Integration-Key": NIGHTHEAST_INTEGRATION_KEY,
-        "Accept": "application/json",
-    }
     # A trusted Nightheast integration may resolve by the share URL alone.
     # Older resolver deployments still require accessCode and will return a
     # clear authorization error instead of silently downloading anything.
     payload = {"videoId": video_id, "accessCode": access_code or NIGHTHEAST_FALLBACK_ACCESS_CODE}
 
     async def resolve(request_payload):
+        # Nightheast requires a short-lived HMAC signature in addition to the
+        # integration key. Keep the canonical form identical to the resolver:
+        # `${timestamp}.${videoId}:${accessCode}`.
+        timestamp = str(int(time.time()))
+        canonical = f"{request_payload.get('videoId', '').strip()}:{request_payload.get('accessCode', '').strip()}"
+        signature = hmac.new(
+            NIGHTHEAST_INTEGRATION_KEY.encode("utf-8"),
+            f"{timestamp}.{canonical}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        headers = {
+            "X-Nightheast-Integration-Key": NIGHTHEAST_INTEGRATION_KEY,
+            "X-Nightheast-Timestamp": timestamp,
+            "X-Nightheast-Signature": signature,
+            "Accept": "application/json",
+        }
         async with session.post(resolver_url, json=request_payload, headers=headers) as response:
             try:
                 data = await response.json(content_type=None)
