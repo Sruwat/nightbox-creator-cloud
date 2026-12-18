@@ -230,6 +230,12 @@ function decodePlaybackToken(value) {
   } catch (_) { return null; }
 }
 
+function authorizedPlaybackToken(req, videoId) {
+  const supplied = String(req.query?.token || req.headers['x-playback-token'] || '');
+  const decoded = decodePlaybackToken(supplied);
+  return decoded && decoded.videoId === videoId ? decoded : null;
+}
+
 function playbackReady(video) {
   return Boolean(video
     && video.processing_status === 'completed'
@@ -1481,6 +1487,7 @@ app.post('/api/videos/:id/playback-token', async (req, res) => {
   }
   const expiresAt = Math.floor(Date.now() / 1000) + PLAYBACK_TOKEN_TTL_SECONDS;
   const token = encodePlaybackToken(video.id, sessionId, expiresAt);
+  const downloadUrl = `${PUBLIC_API_URL}/download/${encodeURIComponent(video.id)}?token=${encodeURIComponent(token)}`;
   if (video.processing_status !== 'completed') {
     // Always use the authorized range proxy while HLS is being prepared.
     // This keeps MP4 fallback working even when Bunny URL-token settings are
@@ -1490,6 +1497,7 @@ app.post('/api/videos/:id/playback-token', async (req, res) => {
     // Older app builds only inspect successful (200) prefetch responses.
     return res.json({
       mediaUrl,
+      downloadUrl,
       mediaType: 'progressive',
       processing: true,
       processingStage: publicProcessingStage(video.processing_stage),
@@ -1512,6 +1520,7 @@ app.post('/api/videos/:id/playback-token', async (req, res) => {
     const mediaUrl = `${PUBLIC_API_URL}/api/playback-media/${encodeURIComponent(video.id)}?token=${encodeURIComponent(token)}`;
     return res.json({
       mediaUrl,
+      downloadUrl,
       mediaType: 'progressive',
       processing: true,
       processingStage: publicProcessingStage(video.processing_stage),
@@ -1541,6 +1550,7 @@ app.post('/api/videos/:id/playback-token', async (req, res) => {
       store.db.prepare("INSERT OR REPLACE INTO video_jobs (video_id,job_type,status,attempts,last_error,next_attempt_at,locked_at,updated_at) VALUES (?, 'hls', 'queued', 0, ?, NULL, NULL, ?)").run(video.id, message, store.now());
       return res.json({
         mediaUrl: `${PUBLIC_API_URL}/api/playback-media/${encodeURIComponent(video.id)}?token=${encodeURIComponent(token)}`,
+        downloadUrl,
         mediaType: 'progressive',
         processing: true,
         processingStage: 'Repairing video quality',
@@ -1560,7 +1570,7 @@ app.post('/api/videos/:id/playback-token', async (req, res) => {
   // The proxy keeps the same playback token and forwards Range requests, so
   // this does not expose an unsigned storage URL or download the whole file.
   const mediaUrl = `${PUBLIC_API_URL}/api/playback-media/${encodeURIComponent(video.id)}?token=${encodeURIComponent(token)}`;
-  res.json({ manifestUrl: `${PUBLIC_API_URL}/api/playback-manifest/${encodeURIComponent(video.id)}?token=${encodeURIComponent(token)}`, mediaUrl, mediaType: 'hls', expiresAt: new Date(expiresAt * 1000).toISOString(), expiresAtEpoch: expiresAt, sessionId, viewToken, minWatchSeconds: store.db.prepare('SELECT minimum_watch_seconds AS seconds FROM view_rules WHERE id=1').get().seconds });
+  res.json({ manifestUrl: `${PUBLIC_API_URL}/api/playback-manifest/${encodeURIComponent(video.id)}?token=${encodeURIComponent(token)}`, mediaUrl, downloadUrl, mediaType: 'hls', expiresAt: new Date(expiresAt * 1000).toISOString(), expiresAtEpoch: expiresAt, sessionId, viewToken, minWatchSeconds: store.db.prepare('SELECT minimum_watch_seconds AS seconds FROM view_rules WHERE id=1').get().seconds });
 });
 
 // Authorized progressive fallback while HLS is still processing. Range
@@ -3221,6 +3231,9 @@ app.get('/video/:id/stream', async (req, res) => {
   if (!videoId || !/^[a-f0-9-]+$/i.test(videoId)) {
     return res.status(400).json({ error: 'Invalid video ID' });
   }
+  if (!authorizedPlaybackToken(req, videoId)) {
+    return res.status(401).json({ error: 'A valid playback token is required' });
+  }
   const playback = ensureHlsForLegacyVideo(videoId, store.getVideoPlayback(videoId));
   if (!playback) return res.status(404).json({ error: 'Video not found' });
   if (playback.playbackStatus === 'failed') {
@@ -3301,6 +3314,9 @@ app.get('/download/:id', async (req, res) => {
   const videoId = req.params.id;
   if (!videoId || !/^[a-f0-9-]+$/i.test(videoId)) {
     return res.status(400).json({ error: 'Invalid video ID' });
+  }
+  if (!authorizedPlaybackToken(req, videoId)) {
+    return res.status(401).json({ error: 'A valid playback token is required' });
   }
 
   const cdnHost = process.env.BUNNY_CDN_HOST;
